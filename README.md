@@ -107,6 +107,30 @@ curl "https://upside-api-5nat.onrender.com/v1/prospects/543/psi"
 
 The endpoint returns 404 for an unknown id, and 404 "No PSI for this prospect" for a prospect who is listed but can't be scored.
 
+### `GET /v1/drafts/{year}/picks`
+
+Every pick of one draft, in order, next to how PSI ranked the same players. `pick_rank` re-ranks the picks among the players PSI could score, so it's on the same scale as `psi_rank`. `rank_gap` = `pick_rank` − `psi_rank`: positive means PSI liked the player more than the draft did, negative means less. Picks with no Division I season have no PSI, so their ranks are empty. The default page size is 60, a full draft.
+
+```bash
+curl "https://upside-api-5nat.onrender.com/v1/drafts/2017/picks?limit=3"
+```
+
+```json
+{
+  "items": [
+    {"pick": 1, "round": 1, "prospect_id": 534, "name": "Markelle Fultz", "school": "Washington",
+     "conference": "Pac-12", "psi": 57.8, "psi_rank": 11, "pick_rank": 1, "rank_gap": -10},
+    {"pick": 2, "round": 1, "prospect_id": 535, "name": "Lonzo Ball", "school": "California-Los Angeles",
+     "conference": "Pac-12", "psi": 60.9, "psi_rank": 2, "pick_rank": 2, "rank_gap": 0},
+    {"pick": 3, "round": 1, "prospect_id": 536, "name": "Jayson Tatum", "school": "Duke",
+     "conference": "ACC", "psi": 52.8, "psi_rank": 31, "pick_rank": 3, "rank_gap": -28}
+  ],
+  "total": 60, "limit": 3, "offset": 0
+}
+```
+
+The endpoint returns 404 for a year with no draft in the data (the data covers 2010–2026).
+
 ### `GET /v1/players/{id}/progression`
 
 Year-over-year changes between an NBA player's seasons, in per-game minutes, points, rebounds and assists, plus his average change per season. Player ids are NBA.com ids. The response contains no raw season lines.

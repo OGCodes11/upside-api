@@ -48,6 +48,7 @@ can take about a minute. Unofficial: not affiliated with the NBA, the NCAA, NBA.
 
 TAGS = [
     {"name": "Prospects", "description": "Draft prospects and their PSI (Prospect Strength Index) scores."},
+    {"name": "Drafts", "description": "Each draft's actual picks next to how PSI ranked the same players."},
     {"name": "Players", "description": "Year-over-year changes for NBA players."},
     {"name": "Raw data (local only)",
      "description": "Raw NBA season lines for local analysis. Hidden and locked on the public service."},
@@ -56,7 +57,7 @@ RAW_TAG = "Raw data (local only)"
 
 app = FastAPI(
     title="Upside API",
-    version="0.5",
+    version="0.6",
     description=DESCRIPTION,
     openapi_tags=TAGS,
     lifespan=lifespan,
@@ -231,6 +232,19 @@ class ProspectPSI(BaseModel):
     notes: list[str]
     flags: PSIFlags
     tournament_split: TournamentSplit
+
+
+class DraftPick(BaseModel):
+    pick: int  # overall pick number
+    round: int
+    prospect_id: int
+    name: str
+    school: str | None
+    conference: str | None
+    psi: float | None  # None when PSI can't score him (no Division I season)
+    psi_rank: int | None  # 1 = highest PSI among the scored picks of his class
+    pick_rank: int | None  # 1 = earliest pick among those same scored players
+    rank_gap: int | None  # pick_rank - psi_rank: positive means PSI ranked him higher than the draft did
 
 
 class SeasonChange(BaseModel):
@@ -422,6 +436,38 @@ def prospect_psi(
             regular_pts_per40=s["regular_pts_per40"], postseason_pts_per40=s["postseason_pts_per40"],
             regular_ts_pct=s["regular_ts_pct"], postseason_ts_pct=s["postseason_ts_pct"]),
     )
+
+
+@app.get("/v1/drafts/{year}/picks", response_model=Page[DraftPick], tags=["Drafts"],
+         summary="Draft picks next to PSI", responses={404: {"description": "No draft for that year"}},
+         description="Every pick of one draft, in order, with the player's PSI and his rank within the class. "
+                     "To compare like with like, `pick_rank` re-ranks the picks among the players PSI could "
+                     "score (1 = the earliest of them), so it sits on the same scale as `psi_rank`.\n\n"
+                     "`rank_gap` = `pick_rank` - `psi_rank`. Positive: PSI liked him more than the draft did. "
+                     "Negative: less. International and other picks with no Division I season have no PSI, "
+                     "so their ranks and gap are empty.")
+def draft_picks(
+    year: int = Path(ge=2000, le=2100, description="Draft year, e.g. 2017"),
+    limit: int = Query(60, ge=1, le=100, description="Results per page, 1 to 100. The default, 60, fits a full draft"),
+    offset: int = OFFSET,
+    db: sqlite3.Connection = Depends(get_db),
+):
+    total = db.execute("SELECT COUNT(*) FROM prospects WHERE draft_year = ? AND draft_pick IS NOT NULL",
+                       (year,)).fetchone()[0]
+    if total == 0:
+        raise HTTPException(status_code=404, detail="No draft for that year")
+    rows = db.execute(
+        """WITH picks AS (
+               SELECT p.draft_pick AS pick, p.draft_round AS round, p.id AS prospect_id, p.name, p.school,
+                      p.conference, s.psi, s.psi_rank,
+                      CASE WHEN s.psi IS NOT NULL
+                           THEN RANK() OVER (PARTITION BY s.psi IS NOT NULL ORDER BY p.draft_pick) END AS pick_rank
+               FROM prospects p LEFT JOIN prospect_scores s ON s.prospect_id = p.id
+               WHERE p.draft_year = :year AND p.draft_pick IS NOT NULL)
+           SELECT *, pick_rank - psi_rank AS rank_gap FROM picks
+           ORDER BY pick LIMIT :limit OFFSET :offset""",
+        {"year": year, "limit": limit, "offset": offset}).fetchall()
+    return Page(items=[DraftPick(**dict(r)) for r in rows], total=total, limit=limit, offset=offset)
 
 
 @app.get("/v1/players/{player_id}", response_model=PlayerProfile, dependencies=RAW_ACCESS, tags=[RAW_TAG],

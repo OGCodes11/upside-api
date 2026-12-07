@@ -5,7 +5,8 @@ import re
 
 import pytest
 
-PUBLIC_PATHS = {"/v1/prospects", "/v1/prospects/{prospect_id}/psi", "/v1/players/{player_id}/progression"}
+PUBLIC_PATHS = {"/v1/prospects", "/v1/prospects/{prospect_id}/psi", "/v1/players/{player_id}/progression",
+                "/v1/drafts/{year}/picks"}
 RAW_PATHS = {"/v1/players", "/v1/players/{player_id}", "/v1/players/{player_id}/seasons"}
 RAW_MODELS = {"PlayerSeason", "SeasonLine", "PlayerProfile", "Page_PlayerSeason_", "Page_SeasonLine_"}
 
@@ -30,14 +31,14 @@ def test_intro_states_the_backtest_result(client, local_mode):
 def test_local_docs_list_every_endpoint(client, local_mode):
     schema = client.get("/openapi.json").json()
     assert set(schema["paths"]) == PUBLIC_PATHS | RAW_PATHS
-    assert [t["name"] for t in schema["tags"]] == ["Prospects", "Players", "Raw data (local only)"]
+    assert [t["name"] for t in schema["tags"]] == ["Prospects", "Drafts", "Players", "Raw data (local only)"]
     assert "securitySchemes" in schema["components"]
 
 
 def test_public_docs_hide_the_raw_endpoints(client, public_mode):
     schema = client.get("/openapi.json").json()
     assert set(schema["paths"]) == PUBLIC_PATHS
-    assert [t["name"] for t in schema["tags"]] == ["Prospects", "Players"]
+    assert [t["name"] for t in schema["tags"]] == ["Prospects", "Drafts", "Players"]
     assert "securitySchemes" not in schema["components"]
     assert not RAW_MODELS & set(schema["components"]["schemas"])
 

@@ -34,11 +34,12 @@ CREATE TABLE players (
     name  TEXT    NOT NULL
 );
 
--- Prospects without birth dates, college ids or school types: just what /v1/prospects lists.
+-- Prospects without birth dates, college ids or school types: just what /v1/prospects and /v1/drafts list.
 CREATE TABLE prospects (
     id                INTEGER PRIMARY KEY,
     name              TEXT    NOT NULL,
     draft_year        INTEGER,
+    draft_round       INTEGER,
     draft_pick        INTEGER,
     school            TEXT,
     conference        TEXT,
@@ -128,9 +129,9 @@ def build_public_db(source: sqlite3.Connection, out_path: Path, excluded_teams: 
         excluded_players = excluded_player_ids(source, excluded_teams, excluded_prospects)
 
         prospects = [tuple(r) for r in source.execute(
-            "SELECT id, name, draft_year, draft_pick, school, conference, missing_box_flag, college_link"
+            "SELECT id, name, draft_year, draft_round, draft_pick, school, conference, missing_box_flag, college_link"
             " FROM prospects ORDER BY id") if r["id"] not in excluded_prospects]
-        target.executemany("INSERT INTO prospects VALUES (?, ?, ?, ?, ?, ?, ?, ?)", prospects)
+        target.executemany("INSERT INTO prospects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", prospects)
 
         players = [tuple(r) for r in source.execute("SELECT id, name FROM players ORDER BY id")
                    if r["id"] not in excluded_players]

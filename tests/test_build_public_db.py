@@ -84,6 +84,7 @@ def test_snapshot_prospects_have_no_private_columns(built):
     conn, _ = built
     columns = {r[1] for r in conn.execute("PRAGMA table_info(prospects)")}
     assert not columns & {"birth_date", "cbbd_athlete_id", "nba_person_id", "missing_box_share"}
+    assert "draft_round" in columns  # needed by /v1/drafts/{year}/picks
 
 
 def test_build_fails_and_writes_nothing_if_a_forbidden_table_appears(source, tmp_path, monkeypatch):
