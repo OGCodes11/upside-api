@@ -1,0 +1,53 @@
+{
+  "model": "log(1 + y3_min) = intercept + slope * log(pick)",
+  "fit_on": "2012-2021, prereg population",
+  "players": 486,
+  "fitted": "2026-12-17",
+  "outcomes_as_of": "2025-26",
+  "all_classes": {
+    "intercept": 9.7788,
+    "slope": -1.5152
+  },
+  "leave_one_class_out": {
+    "2012": {
+      "intercept": 9.7994,
+      "slope": -1.5212
+    },
+    "2013": {
+      "intercept": 9.6715,
+      "slope": -1.4684
+    },
+    "2014": {
+      "intercept": 9.7424,
+      "slope": -1.4894
+    },
+    "2015": {
+      "intercept": 9.6825,
+      "slope": -1.4927
+    },
+    "2016": {
+      "intercept": 9.7498,
+      "slope": -1.483
+    },
+    "2017": {
+      "intercept": 9.8364,
+      "slope": -1.5412
+    },
+    "2018": {
+      "intercept": 9.8091,
+      "slope": -1.5328
+    },
+    "2019": {
+      "intercept": 9.991,
+      "slope": -1.6013
+    },
+    "2020": {
+      "intercept": 9.6507,
+      "slope": -1.469
+    },
+    "2021": {
+      "intercept": 9.8592,
+      "slope": -1.5549
+    }
+  }
+}

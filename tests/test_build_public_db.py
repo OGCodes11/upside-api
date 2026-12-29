@@ -32,7 +32,7 @@ def source(tmp_path):
     with conn:
         conn.execute("INSERT INTO teams VALUES (1, 'GSW', 'Golden State Warriors', 'Golden State')")
         conn.executemany("INSERT INTO seasons VALUES (?, ?)", [("2019-20", 2019), ("2020-21", 2020)])
-        conn.executemany("INSERT INTO players VALUES (?, ?)",
+        conn.executemany("INSERT INTO players (id, name) VALUES (?, ?)",
                          [(500, "Duke Guard"), (501, "Transfer Hidden"), (502, "Undrafted Hidden Jr.")])
         conn.executemany(
             "INSERT INTO player_season_stats (player_id, season_id, team_id, gp, min, pts, reb, ast)"
@@ -162,3 +162,36 @@ def test_script_stops_without_an_exclusions_file(tmp_path, monkeypatch):
         snapshot.main()
     assert stopped.value.code == 2
     assert not out.exists()
+
+
+def test_snapshot_carries_position_estimates(source, tmp_path):
+    with source:
+        source.execute("UPDATE prospects SET position_est = 'PF', position_est_source = 'height_weight_v1',"
+                       " height_lean = 'PF', weight_lean = 'neutral' WHERE id = 1")
+        source.execute("UPDATE players SET position_est = 'PF', position_est_source = 'height_weight_v1'"
+                       " WHERE id = 500")
+    out = tmp_path / "public.db"
+    build_public_db(source, out, {EXCLUDED})
+    conn = connect(out)
+    assert tuple(conn.execute("SELECT position_est, position_est_source, height_lean, weight_lean"
+                              " FROM prospects WHERE id = 1").fetchone()) == ("PF", "height_weight_v1", "PF", "neutral")
+    assert tuple(conn.execute("SELECT position_est FROM players WHERE id = 500").fetchone()) == ("PF",)
+    conn.close()
+
+
+def test_snapshot_carries_every_position_v2_column(source, tmp_path):
+    from scripts.build_public_db import POSITION_V2_COLUMNS
+    values = {"position_est_v1": "F-ambiguous", "role_season": 2024, "role_games": 30, "role_minutes": 900.0,
+              "orb_per40": 3.1, "blk_per40": 1.2, "three_rate": 0.05, "ast_per40": 1.1, "orb_lean": "PF",
+              "blk_lean": "PF", "three_lean": "PF", "ast_lean": "PF", "role_lean": "PF", "role_small_sample": 0,
+              "role_conf": "WCC", "position_conflict": 0}
+    assert set(values) == set(POSITION_V2_COLUMNS)  # a new v2 column needs a value here too
+    with source:
+        source.execute(f"UPDATE prospects SET {', '.join(c + ' = ?' for c in values)} WHERE id = 1",
+                       list(values.values()))
+    out = tmp_path / "public.db"
+    build_public_db(source, out, {EXCLUDED})
+    conn = connect(out)
+    row = conn.execute(f"SELECT {', '.join(values)} FROM prospects WHERE id = 1").fetchone()
+    assert dict(zip(values, tuple(row))) == values
+    conn.close()

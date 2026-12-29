@@ -1,12 +1,20 @@
 # Upside
 
-**Live API:** [upside-api-5nat.onrender.com/docs](https://upside-api-5nat.onrender.com/docs) — interactive docs; try any endpoint in the browser. It runs on a free plan that sleeps when idle, so the first request after a quiet spell takes about a minute.
+Upside scores college basketball prospects, tracks how NBA players change from season to season, and serves the scores through a REST API (FastAPI, SQLite). It's also a test: **does a stats-based prospect score tell you anything the draft order doesn't?** So far the answer is no, and this README says how that was tested.
 
-## The result first: PSI does not beat draft slot
+**Live API:** [upside-api-5nat.onrender.com/docs](https://upside-api-5nat.onrender.com/docs). The interactive docs let you try any endpoint in the browser. It runs on a free plan that sleeps when idle, so the first request after a quiet spell can take 30 seconds to a minute.
 
-Upside scores college prospects with a Prospect Strength Index (PSI). Before trusting it, I tested it: did PSI rank the 2012–2021 draft classes by their Year-3 NBA minutes better than the draft order did?
+## How the testing works
 
-**It did not.** PSI's rank correlation with Year-3 minutes was **0.15–0.18**. Draft slot's was **0.58–0.62**. PSI picks up some signal: players in its top fifth averaged 1,109 Year-3 minutes, against 708 for its bottom fifth. But it is nowhere near the baseline.
+Every test is **pre-registered**: the question, the players, the outcome, the pass bar and the analysis are written down and committed to git before any result is seen. Those commits are in the private development repo; this public repo is a fresh copy of the code and the write-ups, so some write-ups cite private commit hashes. Nothing is tuned after a result comes in; a change becomes a new version with its own write-up. Failed tests stay in the record.
+
+Every test is built on the same outcome: **Year-3 regular-season NBA minutes**. Most compare rankings (Spearman correlation); the later ones first take out what draft slot already predicts ("value over slot").
+
+## Result 1: PSI v1 loses clearly to draft slot
+
+The Prospect Strength Index (PSI) is a weighted sum of six parts: Production 25%, Skills 25%, Intangibles 20%, Physical 15%, Team Fit 10%, Risk 5%. Did it rank the 2012–2021 draft classes better than the draft order did?
+
+**No.** PSI's rank correlation with Year-3 minutes was **0.15–0.18**. Draft slot's was **0.58–0.62**.
 
 | Run | Classes | Players | PSI | Draft slot |
 | --- | --- | --- | --- | --- |
@@ -14,10 +22,30 @@ Upside scores college prospects with a Prospect Strength Index (PSI). Before tru
 | B: 2012–2014 excluded (missing box scores) | 2015–2021 | 343 | 0.149 | 0.577 |
 | C: classes the scoring benchmarks never saw | 2012–2017 | 284 | 0.181 | 0.619 |
 
-The method, the outcome measure and all three runs were written down and committed before any score existed. Nothing was tuned after the results came in. The scores served by this API are the same v1 scores that were tested, so please read them with this result in mind.
+PSI has some signal (its top fifth averaged 1,109 Year-3 minutes, its bottom fifth 708), but nowhere near the baseline. Write-up: [docs/PHASE2_RESULT.md](docs/PHASE2_RESULT.md). Full output: [docs/BACKTEST_RESULTS.md](docs/BACKTEST_RESULTS.md).
 
-- One-page write-up, with the limits: [docs/PHASE2_RESULT.md](docs/PHASE2_RESULT.md)
-- Full output: [docs/BACKTEST_RESULTS.md](docs/BACKTEST_RESULTS.md)
+## Result 2: PSI v1.1 and v2 add nothing on top of draft slot
+
+Beating draft slot outright isn't a fair bar: slot already reflects film, interviews and medicals. So the next question was smaller: **among players picked in about the same spot, do the ones PSI rates higher play more?**
+
+- **Two versions were tested.** PSI v1.1 is v1 with the same weights and three input fixes (birth dates for newer classes, assist, steal and block rates from box scores, and SF/PF for players listed only as "F"). PSI v2 is a ridge regression on pre-draft college stats, age, combine size and team strength, fit only on the 2012–2021 classes.
+- **The holdout was locked.** The 2022 and 2023 classes (89 players) were named as the holdout in the pre-registration, before any of their NBA outcomes was computed or compared with PSI. The API refuses to serve their outcomes. The test was run once, on Dec 25, 2026.
+- **The test:** does adding PSI to log(draft pick) improve the rank correlation with Year-3 minutes? It passes only if the lower end of a 95% bootstrap interval is above 0.
+
+| Version | Change in correlation (Δ) | 95% interval | Result |
+| --- | --- | --- | --- |
+| PSI v1.1 | −0.001 | −0.009 to +0.008 | No evidence PSI adds to draft slot |
+| PSI v2 (ridge) | −0.030 | −0.077 to +0.017 | No evidence PSI adds to draft slot |
+
+89 players is a small sample: a real but modest gain could miss the bar, so this is weak evidence against PSI, not proof. Later draft classes will be checked with the same frozen models, with no refit. Pre-registration: [docs/PSI_V2_PREREG.md](docs/PSI_V2_PREREG.md). Result: [docs/PSI_V2_RESULT.md](docs/PSI_V2_RESULT.md).
+
+## Other tests
+
+- **Single college stats** (free throws, shot creation, defensive activity), each tested for value over draft slot on the 2012–2021 classes with a false-discovery correction: no evidence for any of them. These are exploratory. [docs/FEATURE_RESULTS.md](docs/FEATURE_RESULTS.md), ledgers in `docs/feature_tests*.json`, framework v2 plan in [docs/FRAMEWORK_V2_PREREG.md](docs/FRAMEWORK_V2_PREREG.md).
+- **College scoring volume** on the 2010–2011 classes: did not pass (ρ = −0.063, p = 0.21). The test had low power, so this doesn't rule the idea out. [docs/VOLUME_PREREG.md](docs/VOLUME_PREREG.md), [docs/VOLUME_RESULT.md](docs/VOLUME_RESULT.md).
+- **Planned, not run:** a test of whether college stats predict a player's next college season. Its pre-registration is in the private repo for now; nothing has been fit yet.
+
+**The scores this API serves are PSI v1** (`v1-neutral-hand-inputs`), the version tested in Result 1. Please read them with these results in mind.
 
 ## What Upside is
 
@@ -162,6 +190,8 @@ The trend covers every change, not just the current page. `seasons_apart` is mor
 - **With `PUBLIC_MODE=1`,** they need an `X-API-Key` header that matches `UPSIDE_API_KEY`, and return 401 without it.
 - **The public snapshot has no raw tables,** so even with the key they return 503 there.
 
+Two more endpoints use the same lock and are hidden from the public docs: `/v1/drafts/{year}/outcomes` (each pick's NBA career so far; the 2022 and 2023 holdout classes always get 403) and `/v1/prospects/{id}/availability` (games missed and publicly reported injuries).
+
 ### Errors
 
 | Status | When |
@@ -169,6 +199,7 @@ The trend covers every change, not just the current page. `seasons_apart` is mor
 | 404 | Unknown id |
 | 422 | Bad input, e.g. `limit=0` or `draft_year=abc` |
 | 401 | A raw endpoint in public mode without a valid key |
+| 403 | Outcomes for a holdout class (2022, 2023) |
 | 503 | A raw endpoint on a database without raw tables |
 
 ## Running it locally
@@ -212,11 +243,13 @@ Then open http://127.0.0.1:8000/docs.
 pytest
 ```
 
-**Rerun the Phase 2 backtest:**
+**Rerun the tests of PSI.** These need the full database built above, not the public snapshot.
 
 ```bash
-python -m scoring.backtest
+python -m scoring.backtest    # Result 1
 ```
+
+The PSI v2 holdout (`python -m scoring.psi_v2_holdout`) is meant to run once per new holdout class. It refuses to run again once its result file exists.
 
 ### Settings (`.env`)
 
@@ -235,6 +268,10 @@ python -m scoring.backtest
 - **[CollegeBasketballData.com](https://collegebasketballdata.com):** Division I player seasons and per-game box scores.
 
 Thanks to both, and to the nba_api maintainers. Neither source's raw data is included in this repository or served by the public API. NBA.com's terms don't allow redistributing its data, and CBBD's terms don't allow republishing its raw data. Only derived scores, ranks, flags and changes are served.
+
+## What isn't in this repo
+
+The data (`data/`, built locally), the `.env` file, and the private planning docs: the blueprint and the decision log (`docs/BLUEPRINT.md`, `docs/PROJECT_LOG.md`). Some code comments and docs mention them; they are not missing by mistake.
 
 ## License
 

@@ -7,3 +7,7 @@ __pycache__/
 .DS_Store
 *.db
 .pytest_cache/
+# Injury review stubs (names and absence dates, not yet sourced): private
+ingest/manual/injuries/pending/
+# Loaded injury files (sourced, but sensitive): private. The README stays tracked.
+ingest/manual/injuries/*.json

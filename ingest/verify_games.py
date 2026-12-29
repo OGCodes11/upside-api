@@ -1,7 +1,14 @@
 """Check loaded per-game data for gaps, season by season.
 
 Run from the project root:  python -m ingest.verify_games 2008 --to 2021
-Makes no API calls. Prints one block per season and a list of problems at the end.
+                            python -m ingest.verify_games 2027 --in-season
+Makes no API calls. Prints one block per season and a list of problems at the end, and exits with
+status 1 if there are any, so a script (scripts/nightly.sh) can stop before rebuilding or deploying.
+
+--in-season is for a season still being played. It skips the checks that can only pass once the
+season is over (4: postseason bracket sizes; 6: pulled after the last game) and reports check 5
+without judging it, since CBBD's season totals are a snapshot that trails the box scores. In their
+place it checks that no row was pulled before its own game was played.
 
 Checks:
   1. Row counts: games and player-game rows per season.
@@ -16,9 +23,10 @@ Checks:
 
 import argparse
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from app.db import connect, db_path
+from scoring import absences
 
 ALLOWED_TYPES = {"regular_season", "conference_tournament", "ncaa_tournament", "nit", "other_postseason"}
 
@@ -43,8 +51,23 @@ def expected_nit_games(season: int) -> int | None:
     return 31  # 32-team field
 
 
-def verify_season(conn: sqlite3.Connection, season: int) -> tuple[list[str], list[str]]:
-    """Returns (report lines, problems)."""
+def box_score_strays(conn: sqlite3.Connection, season: int) -> list[tuple[int, str, str]]:
+    """(player_id, stray team, game_id) for box-score rows credited to a team he barely played for that season
+    (the rule in scoring.absences.stray_teams). CBBD's mistake, not ours: reported, never a problem."""
+    played = " OR ".join(["s.minutes > 0"] + [f"s.{c} > 0" for c in absences.STAT_COLUMNS])
+    rows = conn.execute(f"""SELECT s.player_id, s.team, s.game_id FROM player_game_stats s
+                             JOIN games g ON g.league = s.league AND g.game_id = s.game_id
+                             WHERE g.league = 'ncaa_d1' AND g.season = ? AND ({played})""", (season,)).fetchall()
+    by_player: dict[int, Counter] = defaultdict(Counter)
+    for pid, team, _ in rows:
+        by_player[pid][team] += 1
+    stray = {(pid, t) for pid, teams in by_player.items() if len(teams) > 1
+             for t in absences.stray_teams(dict(teams))}
+    return [(pid, team, gid) for pid, team, gid in rows if (pid, team) in stray]
+
+
+def verify_season(conn: sqlite3.Connection, season: int, in_season: bool = False) -> tuple[list[str], list[str]]:
+    """Returns (report lines, problems). in_season skips checks that need a finished season."""
     lines, problems = [], []
     q = lambda sql, *args: conn.execute(sql, (season, *args)).fetchall()  # noqa: E731
 
@@ -78,6 +101,8 @@ def verify_season(conn: sqlite3.Connection, season: int) -> tuple[list[str], lis
 
     # 4. postseason games with box scores against the real bracket sizes
     for game_type, expected in (("ncaa_tournament", expected_ncaa_games(season)), ("nit", expected_nit_games(season))):
+        if in_season:
+            break
         got = by_type.get(game_type, (0, 0))[1]
         if expected is not None and got != expected:
             problems.append(f"{season}: {game_type} has {got} games with box scores, expected {expected}")
@@ -109,10 +134,16 @@ def verify_season(conn: sqlite3.Connection, season: int) -> tuple[list[str], lis
     lines.append(f"loaded box scores match CBBD season totals: {match:,}/{len(checked):,} player-team seasons ({pct:.1f}%)")
     if stray:
         lines.append(f"CBBD stray season-total rows (team he has no box scores for): {len(stray)}")
+    box_stray = box_score_strays(conn, season)
+    if box_stray:
+        top = ", ".join(f"{gid} ({n})" for gid, n in Counter(g for _, _, g in box_stray).most_common(5))
+        lines.append(f"box-score stray rows (<= {absences.STRAY_MAX_GAMES} games at a team, "
+                     f"{absences.STRAY_OTHER_MIN_GAMES}+ at another; report only): {len(box_stray)} "
+                     f"in games {top}")
     worst = sorted(short_by_team.items(), key=lambda kv: -kv[1])[:5]
     if worst:
         lines.append("teams with the most missing points: " + ", ".join(f"{t} ({p})" for t, p in worst))
-    if pct < 98:
+    if pct < 98 and not in_season:
         problems.append(f"{season}: only {pct:.1f}% of player seasons match season totals")
 
     # 6. stats_as_of
@@ -123,7 +154,13 @@ def verify_season(conn: sqlite3.Connection, season: int) -> tuple[list[str], lis
     lines.append(f"stats_as_of: earliest pull {first_pull}, last game {last_game}, missing {nulls}")
     if nulls:
         problems.append(f"{season}: {nulls} rows have no stats_as_of")
-    if first_pull and first_pull[:10] <= last_game:
+    if in_season:
+        early = q("""SELECT COUNT(*) FROM player_game_stats s JOIN games g USING (league, game_id)
+                     WHERE g.league = 'ncaa_d1' AND g.season = ?
+                       AND substr(s.stats_as_of, 1, 10) < substr(g.start_date, 1, 10)""")[0][0]
+        if early:
+            problems.append(f"{season}: {early} rows were pulled before their game was played")
+    elif first_pull and first_pull[:10] <= last_game:
         problems.append(f"{season}: some rows were pulled before the season ended ({first_pull[:10]})")
     return lines, problems
 
@@ -132,11 +169,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("season", type=int)
     parser.add_argument("--to", type=int)
+    parser.add_argument("--in-season", action="store_true", help="the season is still being played")
     args = parser.parse_args()
     conn = connect(db_path())
     all_problems = []
     for season in range(args.season, (args.to or args.season) + 1):
-        lines, problems = verify_season(conn, season)
+        lines, problems = verify_season(conn, season, in_season=args.in_season)
         print(f"== {season} ==")
         for line in lines:
             print("  " + line)
@@ -145,6 +183,8 @@ def main() -> None:
     for p in all_problems:
         print("  - " + p)
     conn.close()
+    if all_problems:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

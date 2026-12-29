@@ -1,0 +1,108 @@
+{
+  "addendum": "docs/PSI_V2_PREREG.md, Addendum (Dec 25, 2026): verified birth dates for missing Arm 2 ages",
+  "used_by": "Arm 2 age input only, for 2012-2021 players with no NBA.com birth date. prospects.birth_date is not changed.",
+  "players": [
+    {
+      "prospect_id": 892,
+      "name": "Marcus Denmon",
+      "birth_date": "1990-03-20"
+    },
+    {
+      "prospect_id": 830,
+      "name": "Alex Oriakhi",
+      "birth_date": "1990-06-21"
+    },
+    {
+      "prospect_id": 827,
+      "name": "Arsalan Kazemi",
+      "birth_date": "1990-04-22"
+    },
+    {
+      "prospect_id": 826,
+      "name": "Colton Iverson",
+      "birth_date": "1989-06-29"
+    },
+    {
+      "prospect_id": 831,
+      "name": "Deshaun Thomas",
+      "birth_date": "1991-08-29"
+    },
+    {
+      "prospect_id": 824,
+      "name": "Romero Osby",
+      "birth_date": "1990-05-07",
+      "note": "Changed from 1990-05-01 after checking his bio (Dec 25, 2026)"
+    },
+    {
+      "prospect_id": 763,
+      "name": "Alec Brown",
+      "birth_date": "1992-07-23"
+    },
+    {
+      "prospect_id": 750,
+      "name": "DeAndre Daniels",
+      "birth_date": "1992-04-15"
+    },
+    {
+      "prospect_id": 772,
+      "name": "Xavier Thames",
+      "birth_date": "1991-01-19",
+      "note": "Kept 1991-01-19 over Wikipedia's 1991-01-09 (Dec 25, 2026)"
+    },
+    {
+      "prospect_id": 702,
+      "name": "Aaron White",
+      "birth_date": "1992-09-10"
+    },
+    {
+      "prospect_id": 708,
+      "name": "Cady Lalanne",
+      "birth_date": "1992-04-22"
+    },
+    {
+      "prospect_id": 711,
+      "name": "JP Tokoto",
+      "birth_date": "1993-09-15"
+    },
+    {
+      "prospect_id": 698,
+      "name": "Marcus Thornton",
+      "birth_date": "1993-02-09"
+    },
+    {
+      "prospect_id": 695,
+      "name": "Olivier Hanlan",
+      "birth_date": "1993-02-15"
+    },
+    {
+      "prospect_id": 706,
+      "name": "Sir'Dominic Pointer",
+      "birth_date": "1992-05-06"
+    },
+    {
+      "prospect_id": 704,
+      "name": "Tyler Harvey",
+      "birth_date": "1993-07-17"
+    },
+    {
+      "prospect_id": 652,
+      "name": "Isaiah Cousins",
+      "birth_date": "1994-03-13"
+    },
+    {
+      "prospect_id": 516,
+      "name": "Justin Jackson",
+      "birth_date": "1997-02-18"
+    },
+    {
+      "prospect_id": 469,
+      "name": "Jaylen Hands",
+      "birth_date": "1999-02-12"
+    },
+    {
+      "prospect_id": 404,
+      "name": "Justinian Jessup",
+      "birth_date": "1998-05-23"
+    }
+  ]
+}

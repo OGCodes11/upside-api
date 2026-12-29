@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from app.db import connect, db_path, init_schema
+from scoring.position import update_position_estimates
 from ingest.cbbd import RAW_DIR
 
 SEASONS_BACK = 5  # how many seasons before the draft to look for his college career
@@ -219,7 +220,9 @@ def load_cbbd(seasons: range, conn: sqlite3.Connection, raw_dir: Path = RAW_DIR)
     with conn:  # one transaction: everything loads, or nothing does
         load_college_seasons(conn, seasons, raw_dir)
         counts = link_prospects(conn, raw_dir)
+        positions = update_position_estimates(conn)  # needs the college labels just linked
     print(f"Prospect links: {counts}")
+    print(f"Forward position estimates: {positions}")
     return counts
 
 

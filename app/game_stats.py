@@ -17,6 +17,9 @@ from dataclasses import dataclass
 REGULAR_TYPES = ("regular_season", "conference_tournament")
 POSTSEASON_TYPES = ("ncaa_tournament", "nit", "other_postseason", "g_league_playoffs")
 SMALL_POSTSEASON_SAMPLE = 5  # fewer postseason games than this gets the flag
+# Leagues whose TS% counts points from makes (2*FGM + 3PM + FTM) instead of stored points. The G League's
+# one-free-throw rule makes one FT worth 2 or 3 points, which the 0.44*FTA formula can't see (log, Dec 16).
+TS_FROM_MAKES = ("g_league",)
 
 
 @dataclass
@@ -59,7 +62,8 @@ class SeasonLine:
 
     @property
     def ts_pct(self) -> float | None:
-        return true_shooting(self.pts, self.fga, self.fta)
+        pts = 2 * self.fgm + self.fg3m + self.ftm if self.league in TS_FROM_MAKES else self.pts
+        return true_shooting(pts, self.fga, self.fta)
 
 
 def per40(value, minutes) -> float | None:
@@ -87,8 +91,11 @@ def season_stats(
     counted = REGULAR_TYPES + (POSTSEASON_TYPES if include_postseason else ())
     main, reg, post = _in(counted), _in(REGULAR_TYPES), _in(POSTSEASON_TYPES)
 
-    def total(col: str, types: str) -> str:
-        return f"COALESCE(SUM(CASE WHEN g.game_type IN {types} THEN s.{col} END), 0)"
+    def total(col: str, types: str, expr: str | None = None) -> str:
+        return f"COALESCE(SUM(CASE WHEN g.game_type IN {types} THEN {expr or 's.' + col} END), 0)"
+
+    # Points used for TS% only; stored points everywhere else.
+    ts_pts = "2 * s.fgm + s.fg3m + s.ftm" if league in TS_FROM_MAKES else "s.pts"
 
     def played(types: str) -> str:
         return f"SUM(CASE WHEN g.game_type IN {types} AND s.minutes > 0 THEN 1 ELSE 0 END)"
@@ -102,9 +109,11 @@ def season_stats(
                {", ".join(f"{total(c, main)} AS {c}" for c in stat_cols)},
                {played(reg)} AS regular_games,
                {total("minutes", reg)} AS reg_min, {total("pts", reg)} AS reg_pts,
+               {total("ts_pts", reg, ts_pts)} AS reg_ts_pts,
                {total("fga", reg)} AS reg_fga, {total("fta", reg)} AS reg_fta,
                {played(post)} AS postseason_games,
                {total("minutes", post)} AS post_min, {total("pts", post)} AS post_pts,
+               {total("ts_pts", post, ts_pts)} AS post_ts_pts,
                {total("fga", post)} AS post_fga, {total("fta", post)} AS post_fta,
                MAX(CASE WHEN g.game_type IN {main} THEN g.start_date END) AS last_game,
                MAX(CASE WHEN g.game_type IN {main} THEN s.stats_as_of END) AS stats_as_of
@@ -127,10 +136,10 @@ def season_stats(
             games=r["games"], **{c: r[c] for c in stat_cols},
             regular_games=r["regular_games"],
             regular_pts_per40=per40(r["reg_pts"], r["reg_min"]),
-            regular_ts_pct=true_shooting(r["reg_pts"], r["reg_fga"], r["reg_fta"]),
+            regular_ts_pct=true_shooting(r["reg_ts_pts"], r["reg_fga"], r["reg_fta"]),
             postseason_games=r["postseason_games"],
             postseason_pts_per40=per40(r["post_pts"], r["post_min"]),
-            postseason_ts_pct=true_shooting(r["post_pts"], r["post_fga"], r["post_fta"]),
+            postseason_ts_pct=true_shooting(r["post_ts_pts"], r["post_fga"], r["post_fta"]),
             small_postseason_sample=r["postseason_games"] < SMALL_POSTSEASON_SAMPLE,
             last_game=r["last_game"], stats_as_of=r["stats_as_of"],
         )

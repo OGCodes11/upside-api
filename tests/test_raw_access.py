@@ -82,7 +82,7 @@ def snapshot_client(tmp_path):
     """A database like the public snapshot: players, but no player_season_stats."""
     conn = connect(tmp_path / "snapshot.db")
     conn.execute("CREATE TABLE players (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
-    conn.execute("INSERT INTO players VALUES (10, 'Alpha Guard')")
+    conn.execute("INSERT INTO players (id, name) VALUES (10, 'Alpha Guard')")
     app.dependency_overrides[get_db] = lambda: conn
     yield TestClient(app)
     app.dependency_overrides.clear()

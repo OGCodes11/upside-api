@@ -48,7 +48,9 @@ def test_get_player_profile(client):
     assert response.json() == {
         "id": 10, "name": "Alpha Guard", "team": "GSW",
         "first_season": "2024-25", "last_season": "2025-26", "seasons_played": 2,
+        "position_est": None, "position_est_source": None,  # a guard: no estimate
     }
+    assert client.get("/v1/players/11").json()["position_est"] == "F-ambiguous"
 
 
 def test_player_seasons_in_season_order(client):

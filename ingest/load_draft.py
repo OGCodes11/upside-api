@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from app.db import connect, db_path, init_schema
+from scoring.position import update_position_estimates
 from ingest.load_nba import load_teams
 from ingest.nba import RAW_DIR
 from ingest.nba_draft import combine_path, draft_history_path
@@ -102,6 +103,7 @@ def load_draft(years: range, conn: sqlite3.Connection, raw_dir: Path = RAW_DIR) 
             if not path.exists():
                 raise FileNotFoundError(f"{path} is missing. Run: python -m ingest.nba_draft {year}")
             print(f"Combine {year}: {load_combine_year(conn, year, path)} players")
+        print(f"Forward position estimates: {update_position_estimates(conn)}")  # needs the new combine rows
 
 
 def main() -> None:

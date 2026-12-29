@@ -7,8 +7,11 @@ import pytest
 
 PUBLIC_PATHS = {"/v1/prospects", "/v1/prospects/{prospect_id}/psi", "/v1/players/{player_id}/progression",
                 "/v1/drafts/{year}/picks"}
-RAW_PATHS = {"/v1/players", "/v1/players/{player_id}", "/v1/players/{player_id}/seasons"}
-RAW_MODELS = {"PlayerSeason", "SeasonLine", "PlayerProfile", "Page_PlayerSeason_", "Page_SeasonLine_"}
+RAW_PATHS = {"/v1/players", "/v1/players/{player_id}", "/v1/players/{player_id}/seasons", "/v1/drafts/{year}/outcomes",
+             "/v1/prospects/{prospect_id}/availability"}
+RAW_MODELS = {"PlayerSeason", "SeasonLine", "PlayerProfile", "Page_PlayerSeason_", "Page_SeasonLine_",
+              "DraftOutcome", "Page_DraftOutcome_", "ProspectAvailability", "AbsenceRun", "AbsenceSeason",
+              "Injury", "ReinjuryFlag", "Page_AbsenceRun_"}
 
 
 @pytest.fixture

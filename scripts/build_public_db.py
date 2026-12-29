@@ -16,22 +16,44 @@ the output once it has passed the table check.
 """
 
 import argparse
-import re
 import sqlite3
 from pathlib import Path
 
 from app.db import SCHEMA_PATH, SNAPSHOT_TABLES
+from app.privacy import (EXCLUSIONS_PATH, excluded_names, excluded_prospect_ids, normalize_name, placeholders,
+                         read_excluded_teams)
 from scoring.derived import build_player_progression, build_prospect_scores
 
 # The only tables a snapshot may contain (shared with the server's startup check). Anything else fails the build.
+# Derived role leans for position_est v2 (scoring/position.py); rates, not stat lines.
+POSITION_V2_COLUMNS = [
+    "position_est_v1",
+    "role_season",
+    "role_games",
+    "role_minutes",
+    "orb_per40",
+    "blk_per40",
+    "three_rate",
+    "ast_per40",
+    "orb_lean",
+    "blk_lean",
+    "three_lean",
+    "ast_lean",
+    "role_lean",
+    "role_small_sample",
+    "role_conf",
+    "position_conflict",
+]
+
 ALLOWED_TABLES = SNAPSHOT_TABLES
 
-EXCLUSIONS_PATH = Path("data/excluded_teams.txt")
 
 SNAPSHOT_TABLES = """
 CREATE TABLE players (
     id    INTEGER PRIMARY KEY,                  -- NBA.com player id
-    name  TEXT    NOT NULL
+    name  TEXT    NOT NULL,
+    position_est        TEXT,                   -- derived from his prospect row (scoring/position.py)
+    position_est_source TEXT
 );
 
 -- Prospects without birth dates, college ids or school types: just what /v1/prospects and /v1/drafts list.
@@ -44,7 +66,27 @@ CREATE TABLE prospects (
     school            TEXT,
     conference        TEXT,
     missing_box_flag  INTEGER,
-    college_link      TEXT
+    college_link      TEXT,
+    position_est        TEXT,                   -- derived; the method is in position_est_source
+    position_est_source TEXT,
+    height_lean         TEXT,
+    weight_lean         TEXT,
+    position_est_v1     TEXT,
+    role_season         INTEGER,
+    role_games          INTEGER,
+    role_minutes        REAL,
+    orb_per40           REAL,
+    blk_per40           REAL,
+    three_rate          REAL,
+    ast_per40           REAL,
+    orb_lean            TEXT,
+    blk_lean            TEXT,
+    three_lean          TEXT,
+    ast_lean            TEXT,
+    role_lean           TEXT,
+    role_small_sample   INTEGER,
+    role_conf           TEXT,
+    position_conflict   INTEGER
 );
 """
 
@@ -65,35 +107,6 @@ def derived_table_sql() -> list[str]:
     return [r[0] for r in rows]
 
 
-def normalize_name(name: str) -> str:
-    """'Jr.', punctuation and case don't count: 'A.J. Smith Jr.' -> 'aj smith'."""
-    words = re.sub(r"[^a-z ]", "", name.lower().replace("-", " ")).split()
-    return " ".join(w for w in words if w not in {"jr", "sr", "ii", "iii", "iv"})
-
-
-def read_excluded_teams(path: Path) -> set[str]:
-    """One program per line, as named in the college data and draft records. Blank lines and # comments skipped."""
-    lines = (line.split("#", 1)[0].strip() for line in path.read_text().splitlines())
-    return {line for line in lines if line}
-
-
-def placeholders(values) -> str:
-    return ", ".join("?" * len(values))
-
-
-def excluded_prospect_ids(source: sqlite3.Connection, teams: set[str]) -> set[int]:
-    """Prospects drafted from an excluded program, or with any season there in the college data."""
-    if not teams:
-        return set()
-    t = tuple(teams)
-    rows = source.execute(
-        f"""SELECT id FROM prospects
-            WHERE school IN ({placeholders(t)})
-               OR cbbd_athlete_id IN (SELECT athlete_id FROM college_player_seasons
-                                      WHERE team IN ({placeholders(t)}))""", t + t).fetchall()
-    return {r[0] for r in rows}
-
-
 def excluded_player_ids(source: sqlite3.Connection, teams: set[str], prospect_ids: set[int]) -> set[int]:
     """NBA players who are excluded prospects, or whose name matches a college player from an excluded program.
 
@@ -104,8 +117,7 @@ def excluded_player_ids(source: sqlite3.Connection, teams: set[str], prospect_id
         return set()
     ids = {r[0] for r in source.execute(
         f"SELECT nba_person_id FROM prospects WHERE id IN ({placeholders(prospect_ids)})", tuple(prospect_ids))}
-    names = {normalize_name(r[0]) for r in source.execute(
-        f"SELECT DISTINCT name FROM college_player_seasons WHERE team IN ({placeholders(teams)})", tuple(teams))}
+    names = excluded_names(source, teams)
     ids |= {pid for pid, name in source.execute("SELECT id, name FROM players") if normalize_name(name) in names}
     return ids
 
@@ -129,13 +141,17 @@ def build_public_db(source: sqlite3.Connection, out_path: Path, excluded_teams: 
         excluded_players = excluded_player_ids(source, excluded_teams, excluded_prospects)
 
         prospects = [tuple(r) for r in source.execute(
-            "SELECT id, name, draft_year, draft_round, draft_pick, school, conference, missing_box_flag, college_link"
+            "SELECT id, name, draft_year, draft_round, draft_pick, school, conference,"
+            " missing_box_flag, college_link, position_est, position_est_source, height_lean, weight_lean, "
+            + ", ".join(POSITION_V2_COLUMNS) +
             " FROM prospects ORDER BY id") if r["id"] not in excluded_prospects]
-        target.executemany("INSERT INTO prospects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", prospects)
+        target.executemany(f"INSERT INTO prospects VALUES ({', '.join('?' * (13 + len(POSITION_V2_COLUMNS)))})",
+                           prospects)
 
-        players = [tuple(r) for r in source.execute("SELECT id, name FROM players ORDER BY id")
-                   if r["id"] not in excluded_players]
-        target.executemany("INSERT INTO players VALUES (?, ?)", players)
+        players = [tuple(r) for r in source.execute(
+            "SELECT id, name, position_est, position_est_source FROM players ORDER BY id")
+            if r["id"] not in excluded_players]
+        target.executemany("INSERT INTO players VALUES (?, ?, ?, ?)", players)
 
         # Ranks are computed over the kept prospects only, so a removed prospect leaves no gap.
         drafted = [r[0] for r in source.execute(

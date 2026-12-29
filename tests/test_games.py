@@ -1,5 +1,6 @@
 import json
-from datetime import date
+import os
+from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -328,3 +329,151 @@ def test_leagues_stay_separate(season, conn):
     add_line(conn, "r1", 1, 30, 40, league="g_league")
     assert season_stats(conn, league="g_league")[0].pts == 40
     assert season_stats(conn, league="ncaa_d1")[0].pts == 100
+
+
+def add_shooting_line(conn, league, game_id, pts, fgm, fga, fg3m, ftm, fta):
+    conn.execute(
+        "INSERT INTO player_game_stats (league, game_id, player_id, name, team, minutes, pts, fgm, fga, fg3m,"
+        " fg3a, ftm, fta, reb, ast, stl, blk, tov, stats_as_of) VALUES (?, ?, 1, 'P', 'T', 30, ?, ?, ?, ?, ?, ?, ?,"
+        " 0, 0, 0, 0, 0, '2019-04-20T00:00:00+00:00')",
+        (league, game_id, pts, fgm, fga, fg3m, fg3m, ftm, fta))
+
+
+def test_g_league_ts_counts_makes_not_stored_points(conn):
+    # 4 twos, 1 three, 2 FTs made on 2 attempts = 13 from makes. The G League stores 15:
+    # one free throw was a one-shot foul worth 3. Points stay 15; only TS% uses 13.
+    for league in ("g_league", "ncaa_d1"):
+        add_game(conn, "g1", "2019-01-01", "regular_season", league=league)
+        add_shooting_line(conn, league, "g1", pts=15, fgm=5, fga=10, fg3m=1, ftm=2, fta=2)
+    g = season_stats(conn, league="g_league")[0]
+    assert g.pts == 15
+    assert g.ts_pct == g.regular_ts_pct == round(13 / (2 * (10 + 0.44 * 2)), 3)  # 0.597, not 0.689
+    ncaa = season_stats(conn, league="ncaa_d1")[0]
+    assert ncaa.ts_pct == ncaa.regular_ts_pct == round(15 / (2 * (10 + 0.44 * 2)), 3)  # NCAA keeps stored points
+
+
+def test_season_in_progress_stops_before_today():
+    windows = cbbd.season_windows(2027, today=date(2026, 12, 6))
+    assert windows[0][0] == date(2026, 11, 1)
+    assert windows[-1][1] == date(2026, 12, 4)  # two days back, so no half-finished day is cached
+    assert all(end - start <= timedelta(days=9) for start, end in windows)
+
+
+def test_completed_season_is_unchanged_by_today():
+    assert cbbd.season_windows(2026, today=date(2026, 12, 6)) == cbbd.season_windows(2026)
+    assert cbbd.season_windows(2026)[-1][1] == date(2026, 4, 15)
+
+
+def test_season_not_started_has_no_windows():
+    assert cbbd.season_windows(2028, today=date(2026, 12, 6)) == []
+
+
+# --- corrections from official box scores (made-up players and numbers) ---
+
+def correction_setup(conn, tmp_path, first_pts=20, changes=None):
+    add_game(conn, "g1", "2026-12-08", "regular_season", season=2027)
+    for pid, name, fgm, fga, pts in [(1, "Alex Rivera", 7, 11, first_pts), (2, "Sam Ortega", 4, 7, 11)]:
+        conn.execute("INSERT INTO player_game_stats (league, game_id, player_id, name, team, fgm, fga, pts,"
+                     " stats_as_of, source) VALUES ('ncaa_d1', 'g1', ?, ?, 'Example State', ?, ?, ?, 'x', 'cbbd')",
+                     (pid, name, fgm, fga, pts))
+    fix = {"league": "ncaa_d1", "game_id": "g1", "changes": changes or [
+        {"team": "Example State", "name": "Alex Rivera", "was": {"fgm": 7, "fga": 11, "pts": 20}, "now": {"fgm": 6, "fga": 10, "pts": 18}},
+        {"team": "Example State", "name": "Sam Ortega", "was": {"fgm": 4, "fga": 7, "pts": 11}, "now": {"fgm": 5, "fga": 8, "pts": 13}},
+    ]}
+    (tmp_path / "fix.json").write_text(json.dumps(fix))
+
+
+def test_correction_moves_a_basket_between_players(conn, tmp_path):
+    correction_setup(conn, tmp_path)
+    assert load_games.apply_corrections(conn, tmp_path) == {"applied": 2, "already_correct": 0}
+    rows = conn.execute("SELECT name, fgm, fga, pts, source FROM player_game_stats ORDER BY player_id").fetchall()
+    assert [tuple(r) for r in rows] == [("Alex Rivera", 6, 10, 18, "corrected"), ("Sam Ortega", 5, 8, 13, "corrected")]
+    # running it again is a no-op
+    assert load_games.apply_corrections(conn, tmp_path) == {"applied": 0, "already_correct": 2}
+
+
+def test_correction_stops_when_the_source_changed(conn, tmp_path):
+    correction_setup(conn, tmp_path, first_pts=22)  # neither "was" (20) nor "now" (18)
+    with pytest.raises(ValueError, match="audit the game again"):
+        load_games.apply_corrections(conn, tmp_path)
+
+
+def test_correction_may_not_change_the_score(conn, tmp_path):
+    correction_setup(conn, tmp_path, changes=[
+        {"team": "Example State", "name": "Alex Rivera", "was": {"pts": 20}, "now": {"pts": 18}}])
+    with pytest.raises(ValueError, match="points total"):
+        load_games.apply_corrections(conn, tmp_path)
+
+
+def test_correction_needs_matching_columns(conn, tmp_path):
+    correction_setup(conn, tmp_path, changes=[
+        {"team": "Example State", "name": "Alex Rivera", "was": {"fgm": 7}, "now": {"fga": 10}}])
+    with pytest.raises(ValueError, match="same stat columns"):
+        load_games.apply_corrections(conn, tmp_path)
+
+
+def test_correction_files_in_the_repo_are_valid():
+    for path in load_games.CORRECTIONS_DIR.glob("*.json"):
+        fix = json.loads(path.read_text())
+        assert {"league", "game_id", "source", "why", "changes"} <= set(fix), path.name
+        for c in fix["changes"]:
+            assert set(c["was"]) == set(c["now"]) <= load_games.CORRECTABLE, path.name
+            # the points moved between players add up to zero
+        assert sum(c["now"].get("pts", 0) - c["was"].get("pts", 0) for c in fix["changes"]) == 0, path.name
+
+
+def test_schema_file_alone_creates_every_added_column():
+    """ADDED_COLUMNS migrates old databases; a fresh one must get the same columns from schema.sql itself."""
+    import sqlite3
+    from pathlib import Path
+
+    from app.db import ADDED_COLUMNS, SCHEMA_PATH
+    c = sqlite3.connect(":memory:")
+    c.executescript(Path(SCHEMA_PATH).read_text())
+    for table, column, _ in ADDED_COLUMNS:
+        assert column in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}, (table, column)
+
+
+def pull(tmp_path, name, points, day):
+    """Write one cached CBBD file for game 1 (Duke, player 10) with the given points, pulled on `day`."""
+    path = tmp_path / f"{name}.json"
+    path.write_text(json.dumps([team_game(1, "Duke", "ACC", "Tiny College", "2018-11-21T02:30:00.000Z",
+                                          players=[player(10, "Star", 30, points)])]))
+    stamp = datetime(2018, 11, day, 12, tzinfo=UTC).timestamp()
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+def history(conn):
+    return conn.execute("SELECT pts, stats_as_of, replaced_by FROM player_game_stats_history").fetchall()
+
+
+def test_repull_that_changes_a_number_keeps_the_old_row(tmp_path, conn):
+    first, second = pull(tmp_path, "a", 20, 22), pull(tmp_path, "b", 22, 25)
+    with conn:
+        load_games.load_cbbd_file(conn, first)
+        load_games.load_cbbd_file(conn, second)
+    assert conn.execute("SELECT pts FROM player_game_stats").fetchone()[0] == 22
+    assert [tuple(r) for r in history(conn)] == [(20, "2018-11-22T12:00:00+00:00", "2018-11-25T12:00:00+00:00")]
+
+
+def test_repull_with_the_same_numbers_keeps_nothing(tmp_path, conn):
+    with conn:
+        load_games.load_cbbd_file(conn, pull(tmp_path, "a", 20, 22))
+        load_games.load_cbbd_file(conn, pull(tmp_path, "b", 20, 25))
+    assert history(conn) == []
+    assert conn.execute("SELECT stats_as_of FROM player_game_stats").fetchone()[0] == "2018-11-25T12:00:00+00:00"
+
+
+def test_corrections_and_corrected_rows_stay_out_of_history(tmp_path, conn):
+    corrections = tmp_path / "corrections"
+    corrections.mkdir()
+    (corrections / "fix.json").write_text(json.dumps({"league": "ncaa_d1", "game_id": "1", "changes": [
+        {"team": "Duke", "name": "Star", "was": {"fga": 10}, "now": {"fga": 11}}]}))
+    with conn:
+        load_games.load_cbbd_file(conn, pull(tmp_path, "a", 20, 22))
+        load_games.apply_corrections(conn, corrections)  # an UPDATE, but not a re-pull
+        load_games.load_cbbd_file(conn, pull(tmp_path, "b", 20, 25))  # CBBD's fga 10 overwrites the corrected 11
+        load_games.apply_corrections(conn, corrections)
+    assert history(conn) == []
+    assert tuple(conn.execute("SELECT fga, source FROM player_game_stats").fetchone()) == (11, "corrected")

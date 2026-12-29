@@ -38,6 +38,9 @@ UPSERT_GAME_TEAM = """
 _stat_cols = ["name", "team", "opponent", "starter", "minutes", "pts", "fgm", "fga", "fg3m", "fg3a",
               "ftm", "fta", "oreb", "dreb", "reb", "ast", "stl", "blk", "tov", "pf", "stats_as_of", "source"]
 MANUAL_DIR = Path(__file__).with_name("manual")
+CORRECTIONS_DIR = Path(__file__).with_name("corrections")
+CORRECTABLE = {"minutes", "pts", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta",
+               "oreb", "dreb", "reb", "ast", "stl", "blk", "tov", "pf"}
 UPSERT_PLAYER_GAME = f"""
     INSERT INTO player_game_stats (league, game_id, player_id, {", ".join(_stat_cols)})
     VALUES (?, ?, ?, {", ".join("?" for _ in _stat_cols)})
@@ -236,6 +239,50 @@ def load_manual_boxscores(conn: sqlite3.Connection, manual_dir: Path = MANUAL_DI
     return loaded
 
 
+def apply_corrections(conn: sqlite3.Connection, corrections_dir: Path = CORRECTIONS_DIR) -> dict:
+    """Fix CBBD rows that an official box score shows are wrong, from ingest/corrections/*.json.
+
+    Each change names the row, what CBBD has ("was") and what the official box score says ("now").
+    A change is applied only while the row still says "was"; if it already says "now" (CBBD fixed
+    it, or it's applied) it's skipped; anything else is an error, because the source changed and
+    the game needs a new audit. A file can move stats between players but never change a team's
+    points, so the final score stays what the source says. Corrected rows get source = 'corrected'.
+    """
+    counts = {"applied": 0, "already_correct": 0}
+    for path in sorted(corrections_dir.glob("*.json")):
+        fix = json.loads(path.read_text())
+        league, game_id = fix["league"], fix["game_id"]
+
+        def team_points():
+            return dict(conn.execute("SELECT team, SUM(pts) FROM player_game_stats WHERE league = ? AND game_id = ?"
+                                     " GROUP BY team", (league, game_id)).fetchall())
+
+        before = team_points()
+        for change in fix["changes"]:
+            fields = set(change["was"]) | set(change["now"])
+            if set(change["was"]) != set(change["now"]) or not fields <= CORRECTABLE:
+                raise ValueError(f"{path.name}: {change['name']}: 'was' and 'now' must name the same stat columns")
+            cols = sorted(fields)
+            rows = conn.execute(f"SELECT rowid, {', '.join(cols)} FROM player_game_stats"
+                                " WHERE league = ? AND game_id = ? AND team = ? AND name = ?",
+                                (league, game_id, change["team"], change["name"])).fetchall()
+            if len(rows) != 1:
+                raise ValueError(f"{path.name}: found {len(rows)} rows for {change['team']} {change['name']!r}")
+            current = {c: rows[0][c] for c in cols}
+            if current == change["now"]:
+                counts["already_correct"] += 1
+                continue
+            if current != change["was"]:
+                raise ValueError(f"{path.name}: {change['name']} now has {current}, expected {change['was']}."
+                                 " The source changed: audit the game again.")
+            conn.execute(f"UPDATE player_game_stats SET {', '.join(c + ' = ?' for c in cols)}, source = 'corrected'"
+                         " WHERE rowid = ?", (*[change["now"][c] for c in cols], rows[0]["rowid"]))
+            counts["applied"] += 1
+        if team_points() != before:
+            raise ValueError(f"{path.name}: corrections changed a team's points total; they may only move stats")
+    return counts
+
+
 # Seasons where CBBD confirmed listing games without box scores (pre-registered Nov 22 2026; docs/PHASE2_RESULT.md).
 # Games without box scores elsewhere (e.g. 2021) look like cancellations, so they don't count.
 GAP_SEASONS = (2012, 2013)
@@ -299,6 +346,7 @@ def load_games(seasons: range, conn: sqlite3.Connection, cbbd_dir: Path = cbbd.R
             games, players = load_ignite(conn, gleague_dir)
             print(f"G League Ignite: {games} games, {players} player games")
         print(f"Hand-entered box scores filled: {load_manual_boxscores(conn)}")
+        print(f"Corrections from official box scores: {apply_corrections(conn)}")
         print(f"Prospect missing-box-score flags: {update_missing_box_scores(conn)}")
 
 

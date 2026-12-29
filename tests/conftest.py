@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.db import connect, get_db, init_schema
 from app.main import app
 from scoring.derived import build_player_progression
+from scoring.position import update_position_estimates
 
 TEAMS = [(1, "GSW", "Golden State Warriors", "Golden State"), (2, "LAL", "Los Angeles Lakers", "Los Angeles")]
 SEASONS = [("2020-21", 2020), ("2021-22", 2021), ("2023-24", 2023), ("2024-25", 2024), ("2025-26", 2025)]
@@ -52,7 +53,7 @@ def db(tmp_path):
     with conn:
         conn.executemany("INSERT INTO teams VALUES (?, ?, ?, ?)", TEAMS)
         conn.executemany("INSERT INTO seasons VALUES (?, ?)", SEASONS)
-        conn.executemany("INSERT INTO players VALUES (?, ?)", PLAYERS)
+        conn.executemany("INSERT INTO players (id, name) VALUES (?, ?)", PLAYERS)
         conn.executemany(
             "INSERT INTO player_season_stats (player_id, season_id, team_id, team_count, gp, min, pts, reb, ast)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -64,6 +65,19 @@ def db(tmp_path):
             PROSPECTS,
         )
         conn.executemany(f"INSERT INTO prospect_scores VALUES ({', '.join('?' * 27)})", SCORES)
+        # Bravo Forward: college label "F" and no combine label, 80.5 in barefoot and 235 lb -> PF
+        conn.execute("UPDATE prospects SET cbbd_athlete_id = 501 WHERE id = 2")
+        conn.execute("INSERT INTO college_player_seasons (athlete_id, season, team_id, team, conference, name,"
+                     " position, games) VALUES (501, 2024, 7, 'Gonzaga', 'WCC', 'Bravo Forward', 'F', 30)")
+        conn.execute("INSERT INTO combine (prospect_id, combine_year, height_in, weight_lb) VALUES (2, 2024, 80.5, 235)")
+        # ...but he played like a wing: 12 games x 30 min, 1 OREB, 0 BLK, 2 AST, 5 of 10 shots from three
+        for g in range(12):
+            conn.execute("INSERT INTO games (league, game_id, season, start_date, game_type) VALUES"
+                         " ('ncaa_d1', ?, 2024, '2024-01-01', 'regular_season')", (f"bf{g}",))
+            conn.execute("INSERT INTO player_game_stats (league, game_id, player_id, name, team, minutes, oreb,"
+                         " blk, ast, fg3a, fga, stats_as_of) VALUES ('ncaa_d1', ?, 501, 'Bravo Forward', 'Gonzaga',"
+                         " 30, 1, 0, 2, 5, 10, 'x')", (f"bf{g}",))
+        update_position_estimates(conn)
         build_player_progression(conn, conn)
     yield conn
     conn.close()

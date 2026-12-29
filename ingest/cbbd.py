@@ -70,11 +70,22 @@ def draft_picks(raw_dir: Path = RAW_DIR, refresh: bool = False) -> list[dict]:
 # real cap is 500 games (the docs say "1,000 games"; the 2018-19 pull showed otherwise).
 ROWS_PER_CALL_LIMIT = 1000
 WINDOW_DAYS = 10  # most 10-day windows fit; busy ones are split automatically
+SETTLE_DAYS = 2  # a season in progress is pulled only through 2 days ago: CBBD can lag, and windows are UTC
 
 
-def season_windows(season: int, days: int = WINDOW_DAYS) -> list[tuple[date, date]]:
-    """Date windows covering a season: Nov 1 of the starting year to Apr 15 of the ending year."""
-    start, last = date(season - 1, 11, 1), date(season, 4, 15)
+def season_last_day(season: int, today: date | None = None) -> date:
+    """Apr 15 of the ending year, or, for a season still in progress, SETTLE_DAYS before today.
+
+    Cached windows are never requested again, so a window must be over before it is pulled.
+    """
+    today = today or date.today()
+    return min(date(season, 4, 15), today - timedelta(days=SETTLE_DAYS))
+
+
+def season_windows(season: int, days: int = WINDOW_DAYS, today: date | None = None) -> list[tuple[date, date]]:
+    """Date windows covering a season: Nov 1 of the starting year to Apr 15 of the ending year,
+    or to season_last_day for a season in progress. Empty if the season hasn't started."""
+    start, last = date(season - 1, 11, 1), season_last_day(season, today)
     windows = []
     while start <= last:
         end = min(start + timedelta(days=days - 1), last)
@@ -128,6 +139,8 @@ def main() -> None:
     parser.add_argument("--refresh", action="store_true", help="Pull again even if cached (uses calls)")
     parser.add_argument("--games", action="store_true",
                         help=f"Also pull per-game box scores (about {len(season_windows(2026))} calls per season)")
+    parser.add_argument("--refresh-stats", action="store_true",
+                        help="Re-pull only the season-stats file (1 call per season), e.g. nightly during a season")
     parser.add_argument("--reserve", type=int, default=0,
                         help="Stop before a season if it could leave fewer than this many calls")
     args = parser.parse_args()
@@ -139,8 +152,11 @@ def main() -> None:
         if args.reserve and calls_remaining() - worst_case < args.reserve:
             print(f"Stopping before {season}: it could take the balance below the {args.reserve}-call reserve")
             break
-        stats = player_season_stats(season, refresh=args.refresh)
+        stats = player_season_stats(season, refresh=args.refresh or args.refresh_stats)
         print(f"{season}: {len(stats)} player stat lines")
+        if season_last_day(season) < date(season, 4, 15):
+            print(f"{season} is in progress: box scores through {season_last_day(season)}. "
+                  "Season stats are a snapshot; rerun with --refresh to update them.")
         if args.games:
             print(f"{season}: {game_boxscores(season, refresh=args.refresh)} games with box scores", flush=True)
     print(f"Calls remaining after: {calls_remaining()}")

@@ -47,7 +47,7 @@ def test_readonly_missing_file_is_an_error_and_creates_nothing(tmp_path):
 def test_readonly_connection_cannot_write(snapshot_db):
     conn = connect_readonly(snapshot_db)
     with pytest.raises(sqlite3.OperationalError, match="readonly"):
-        conn.execute("INSERT INTO players VALUES (1, 'Someone')")
+        conn.execute("INSERT INTO players (id, name) VALUES (1, 'Someone')")
     conn.close()
 
 
@@ -101,3 +101,18 @@ def test_local_mode_starts_on_the_full_database(full_db, monkeypatch):
     monkeypatch.setenv("UPSIDE_DB_PATH", str(full_db))
     with TestClient(app) as client:
         assert client.get("/v1/prospects").status_code == 200
+
+
+def test_public_list_serves_the_position_estimate_from_the_snapshot(full_db, tmp_path, public_env, monkeypatch):
+    source = connect(full_db)
+    with source:
+        source.execute("UPDATE prospects SET position_est = 'SF', position_est_source = 'height_weight_role_v2',"
+                       " position_conflict = 1 WHERE id = 1")
+    path = tmp_path / "public_v2.db"
+    build_public_db(source, path, set())
+    source.close()
+    monkeypatch.setenv("UPSIDE_DB_PATH", str(path))
+    with TestClient(app) as client:
+        item = client.get("/v1/prospects").json()["items"][0]
+    assert (item["position_est"], item["position_est_source"], item["position_conflict"]) == (
+        "SF", "height_weight_role_v2", True)

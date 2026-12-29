@@ -15,7 +15,12 @@ def test_prospects_list_with_scores_and_flags(client):
     alpha = body["items"][1]
     assert alpha == {"id": 1, "name": "Alpha Guard", "draft_year": 2024, "draft_pick": 3, "school": "Duke",
                      "conference": "ACC", "psi": 58.2, "psi_rank": 1, "class_size": 2,
-                     "missing_box_flag": False, "small_postseason_sample": True, "college_link": "name"}
+                     "missing_box_flag": False, "small_postseason_sample": True, "college_link": "name",
+                     "position_est": None, "position_est_source": None, "position_conflict": None}
+    bravo = body["items"][2]
+    # tall and heavy (PF) but played like a wing (SF): v2 calls it ambiguous and flags the conflict
+    assert (bravo["position_est"], bravo["position_est_source"], bravo["position_conflict"]) == (
+        "F-ambiguous", "height_weight_role_v2", True)
     assert body["items"][3]["psi"] is None  # listed, but not scorable
 
 
@@ -160,3 +165,26 @@ def test_root_redirects_to_docs(client):
     assert response.status_code == 307
     assert response.headers["location"] == "/docs"
     assert "/" not in client.get("/openapi.json").json()["paths"]  # kept out of the docs
+
+
+# --- position estimate (scoring/position.py) ---
+
+
+def test_psi_flags_show_the_estimate_and_both_leans(client):
+    flags = client.get("/v1/prospects/2/psi").json()["flags"]
+    assert (flags["position"], flags["position_source"]) == ("SG", "combine")  # what PSI v1 used, unchanged
+    assert {k: flags[k] for k in ("position_est", "position_est_source", "position_est_v1", "height_lean",
+                                  "weight_lean", "position_conflict")} == {
+        "position_est": "F-ambiguous", "position_est_source": "height_weight_role_v2", "position_est_v1": "PF",
+        "height_lean": "PF", "weight_lean": "PF", "position_conflict": True}
+    role = flags["role"]
+    assert (role["season"], role["games"], role["minutes"], role["conference"], role["small_sample"]) == (
+        2024, 12, 360.0, "WCC", False)
+    assert role["orb_per40"] == pytest.approx(1.3333) and role["three_rate"] == 0.5
+    assert [role[k] for k in ("orb_lean", "blk_lean", "three_lean", "ast_lean", "role_lean")] == ["SF"] * 5
+
+
+def test_progression_carries_the_players_estimate(client):
+    assert client.get("/v1/players/11/progression").json()["position_est"] == "F-ambiguous"
+    body = client.get("/v1/players/13/progression").json()
+    assert (body["position_est"], body["position_est_source"]) == (None, None)  # no prospect row
